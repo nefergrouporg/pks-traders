@@ -11,6 +11,7 @@ import cardsClipart from "../assets/cards_clipart.png";
 import { TrendingDown } from "lucide-react";
 import customer from "../../../backend/models/customer";
 import { useAuth } from "../context/AuthContext";
+import { debounce } from 'lodash';
 
 interface Product {
   id: number;
@@ -131,7 +132,8 @@ const POSInterface: React.FC = () => {
     useState<number>(-1);
   const token = localStorage.getItem("token");
   const { branch } = useAuth();
-
+  const [isCustomerSearchLoading, setIsCustomerSearchLoading] = useState<boolean>(false);
+  const[debtAmount,setDebtAmount]=useState();
   const paymentOptions = [
     {
       method: "cash",
@@ -212,6 +214,73 @@ const POSInterface: React.FC = () => {
     setIsPreviewOpen(true);
   };
 
+  const normalizeSearchTerm = (term: string) => {
+    const trimmed = term.trim().toLowerCase();
+    const numberMatch = trimmed.match(/\d+/);
+    return numberMatch ? numberMatch[0] : trimmed;
+  };
+      const fetchCustomerDetails = async (customerId: number) => {
+      if (!token) {
+        toast.error("No authentication token found");
+      
+        return;
+      }
+
+
+      try {
+        const response = await axios.get(
+          `${baseUrl}/api/customers/${customerId}/details`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        
+        console.log("API Response:", response);
+        console.log("Debt amount from API:", response.data.customer.debtAmount);
+        
+        const debtAmount = parseFloat(response.data.customer.debtAmount) || 0;
+        setDebtAmount(response.data.customer)
+      } catch (error) {
+        console.error("Error fetching customer details:", error);
+        toast.error("Failed to fetch customer details");
+      
+      }
+    };
+
+  // Debounced fetch customers function
+  const debounceFetchCustomers = debounce(async (searchTerm: string) => {
+    if (!searchTerm) {
+      setCustomerSearchResults([]);
+      setIsCustomerSearchLoading(false);
+      return;
+    }
+
+    setIsCustomerSearchLoading(true);
+    try {
+      const normalizedTerm = normalizeSearchTerm(searchTerm);
+      const response = await axios.get(`${baseUrl}/api/customers/search`, {
+        headers: { Authorization: `Bearer ${token}` },
+        params: { search: normalizedTerm, limit: 10, page: 1 },
+      });
+      setCustomerSearchResults(response.data.customers);
+      setCustomers(response.data.customers);
+    } catch (error: any) {
+      console.error('Error fetching customers:', error);
+      toast.error(
+        error.response?.status === 400
+          ? 'Invalid search parameters'
+          : 'Failed to load customers. Please try again.'
+      );
+    } finally {
+      setIsCustomerSearchLoading(false);
+    }
+  }, 300);
+
+  const handleCustomerSearch = (term: string) => {
+    setCustomerSearch(term);
+    debounceFetchCustomers(term);
+  };
+
   const handleCustomerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       setCustomerSearch("");
@@ -233,22 +302,8 @@ const POSInterface: React.FC = () => {
       setCustomerSearch("");
       setCustomerSearchResults([]);
       setCustomerSelectedIndex(-1); // Reset highlighted index after selection
+      customerSearchRef.current?.focus();
     }
-  };
-
-  const handleCustomerSearch = (term: string) => {
-    setCustomerSearch(term);
-    if (!term.trim()) {
-      setCustomerSearchResults([]);
-      return;
-    }
-    const filtered = customers.filter(
-      (customer) =>
-        customer.phone.includes(term) ||
-        (customer.name &&
-          customer.name.toLowerCase().includes(term.toLowerCase()))
-    );
-    setCustomerSearchResults(filtered);
   };
 
   const totalPrice = cart.reduce(
@@ -278,15 +333,19 @@ const POSInterface: React.FC = () => {
     setHighlightedPaymentIndex(0);
   };
 
-  const fetchCustomers = async () => {
+const fetchCustomers = async (searchTerm = '') => {
+    setIsCustomerSearchLoading(true);
     try {
-      const response = await axios.get(`${baseUrl}/api/customers`, {
+      const response = await axios.get(`${baseUrl}/api/customers/search`, {
         headers: { Authorization: `Bearer ${token}` },
+        params: { search: searchTerm, limit: 10, page: 1 },
       });
       setCustomers(response.data.customers);
     } catch (error) {
       console.error("Error fetching customers:", error);
       toast.error("Failed to load customers");
+    } finally {
+      setIsCustomerSearchLoading(false);
     }
   };
 
@@ -748,10 +807,26 @@ const POSInterface: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        customerSearchRef.current &&
+        !customerSearchRef.current.contains(e.target as Node)
+      ) {
+        setCustomerSearchResults([]);
+        setCustomerSearch('');
+        setCustomerSelectedIndex(-1);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       // Skip handling if preview modal is open
       if (isPreviewOpen) return;
-
+fetchCustomerDetails(selectedCustomer.id)
       const activeElement = document.activeElement;
       const activeTag = activeElement?.tagName.toLowerCase();
       const isInputOrTextarea =
@@ -910,7 +985,7 @@ const POSInterface: React.FC = () => {
             totalPrice={customTotalPrice ? customTotalPrice : totalPrice}
             saleId={currentSaleId}
             payments={payments}
-            customer={selectedCustomer}
+            customer={debtAmount}
             saleType={saleType}
             saleDate={saleDate}
             branch={branch || { name: "Trade App", address: "", phone: "" }}
@@ -925,7 +1000,7 @@ const POSInterface: React.FC = () => {
         totalPrice={customTotalPrice ? customTotalPrice : totalPrice}
         saleId={currentSaleId}
         payments={payments} // Correct
-        customer={selectedCustomer}
+        customer={debtAmount}
         saleType={saleType}
         saleDate={saleDate}
         autoDownloadPDF={true}

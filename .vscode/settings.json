@@ -1,0 +1,6 @@
+{
+    "workbench.quickOpen.closeOnFocusLost": true,
+    "workbench.editor.focusRecentEditorAfterClose": true,
+    "debug.focusEditorOnBreak": true,
+    "debug.focusWindowOnBreak": true
+}
